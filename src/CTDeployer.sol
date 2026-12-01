@@ -59,19 +59,6 @@ contract CTDeployer is
     error CTDeployer_NotOwnerOfProject(uint256 projectId, address hook, address caller);
 
     //*********************************************************************//
-    // ---------------------------- events -------------------------------- //
-    //*********************************************************************//
-
-    /// @notice Emitted when launch-time sucker deployment fails without reverting the collection launch.
-    /// @param projectId The project whose sucker deployment failed.
-    /// @param salt The salt used for the failed sucker deployment attempt.
-    /// @param reason The revert reason returned by the sucker registry.
-    /// @param caller The address that launched the project.
-    event CTDeployer_SuckerDeploymentFailed(
-        uint256 indexed projectId, bytes32 indexed salt, bytes reason, address caller
-    );
-
-    //*********************************************************************//
     // ---------------- public immutable stored properties --------------- //
     //*********************************************************************//
 
@@ -269,10 +256,7 @@ contract CTDeployer is
             _configurePostingCriteriaFor({hook: address(hook), allowedPosts: projectConfig.allowedPosts});
         }
 
-        // Deploy the suckers (if applicable).
-        // The L2 sucker deployer fallback cascade (try primary, fall back to secondary) is
-        // intentionally ordered. If both deployers fail, the deployment proceeds without suckers rather than reverting,
-        // allowing projects to launch on unsupported chains with manual sucker setup later.
+        // Deploy the suckers (if applicable). Fail closed so requested sucker deployments cannot be silently skipped.
         if (suckerDeploymentConfiguration.salt != bytes32(0)) {
             bytes32 suckerSalt = keccak256(abi.encode(suckerDeploymentConfiguration.salt, _msgSender()));
 
@@ -282,22 +266,11 @@ contract CTDeployer is
                 account: owner, projectId: projectId, suckerDeploymentConfiguration: suckerDeploymentConfiguration
             });
 
-            // Successful deployments are discoverable from the registry, and failures are reported without reverting
-            // the project launch.
-            try SUCKER_REGISTRY.deploySuckersFor({
+            SUCKER_REGISTRY.deploySuckersFor({
                 projectId: projectId,
                 salt: suckerSalt,
                 configurations: suckerDeploymentConfiguration.deployerConfigurations
-            }) returns (
-                address[] memory
-            ) {
-            // no-op
-            }
-            catch (bytes memory reason) {
-                emit CTDeployer_SuckerDeploymentFailed({
-                    projectId: projectId, salt: suckerSalt, reason: reason, caller: _msgSender()
-                });
-            }
+            });
         }
 
         // Transfer the project NFT to its intended owner. Use the safe path so contract owners must explicitly
