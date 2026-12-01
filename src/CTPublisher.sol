@@ -22,6 +22,7 @@ import {ERC2771Context} from "@openzeppelin/contracts/metatx/ERC2771Context.sol"
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Context} from "@openzeppelin/contracts/utils/Context.sol";
+import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IAllowanceTransfer} from "@uniswap/permit2/src/interfaces/IAllowanceTransfer.sol";
 import {IPermit2} from "@uniswap/permit2/src/interfaces/IPermit2.sol";
@@ -35,7 +36,7 @@ import {CTPost} from "./structs/CTPost.sol";
 /// percent). On each mint, the publisher creates new 721 tiers, routes a 5% fee to the fee project, and pays the
 /// remainder into the project's terminal. Duplicate IPFS URIs are tracked so subsequent mints of the same content reuse
 /// the existing tier rather than creating a new one.
-contract CTPublisher is JBPermissioned, ERC2771Context, ICTPublisher {
+contract CTPublisher is JBPermissioned, ERC2771Context, ReentrancyGuardTransient, ICTPublisher {
     // A library that handles optional-return ERC-20 operations.
     using SafeERC20 for IERC20;
 
@@ -53,7 +54,7 @@ contract CTPublisher is JBPermissioned, ERC2771Context, ICTPublisher {
     /// @notice Thrown when a post is supplied without an encoded IPFS URI.
     error CTPublisher_EmptyEncodedIpfsUri(uint256 postIndex);
 
-    /// @notice Thrown when refunding a native-token fee to the caller fails.
+    /// @notice Thrown when the fee project has no primary terminal for the held fee token.
     error CTPublisher_FeeTerminalNotFound(address token);
 
     /// @notice Thrown when the native token sent is less than the required price plus fee.
@@ -83,6 +84,8 @@ contract CTPublisher is JBPermissioned, ERC2771Context, ICTPublisher {
 
     /// @notice Thrown when the supplied amount does not equal `msg.value` for a native-token payment.
     error CTPublisher_NativeTokenAmountMismatch(uint256 amount, uint256 msgValue);
+
+    /// @notice Thrown when there is no held fee for the given token and fee beneficiary.
     error CTPublisher_NoHeldFee(address token, address feeBeneficiary);
 
     /// @notice Thrown when no posts are supplied to publish.
@@ -300,6 +303,7 @@ contract CTPublisher is JBPermissioned, ERC2771Context, ICTPublisher {
         external
         payable
         override
+        nonReentrant
     {
         uint256 acceptedAmount = _acceptFundsFor({token: token, amount: amount, metadata: additionalPayMetadata});
 
@@ -667,7 +671,7 @@ contract CTPublisher is JBPermissioned, ERC2771Context, ICTPublisher {
     /// and the fee stays held.
     /// @param token The token the fee is held in.
     /// @param feeBeneficiary The address that receives the fee project's tokens.
-    function processHeldFeeOf(address token, address feeBeneficiary) external override {
+    function processHeldFeeOf(address token, address feeBeneficiary) external override nonReentrant {
         uint256 amount = heldFeeOf[token][feeBeneficiary];
         if (amount == 0) revert CTPublisher_NoHeldFee({token: token, feeBeneficiary: feeBeneficiary});
         delete heldFeeOf[token][feeBeneficiary];
